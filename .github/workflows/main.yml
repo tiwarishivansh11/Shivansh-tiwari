@@ -1,3 +1,4 @@
+
 name: Indian Village Simulator APK Builder
 
 on:
@@ -8,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build Indian Village Simulator
     runs-on: ubuntu-latest
 
     steps:
@@ -27,7 +28,7 @@ jobs:
             -not -path "./.git/*" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Unity ZIP file not found"
+            echo "ERROR: Unity ZIP not found"
             exit 1
           fi
 
@@ -69,18 +70,16 @@ jobs:
                   entries.append((item, parts))
 
                   for i in range(1, len(parts.parts)):
-                      directories.add(parts.parts[:i])
+                      directories.add("/".join(parts.parts[:i]))
 
                   if item.is_dir():
-                      directories.add(parts)
+                      directories.add(str(parts))
 
-              for parts in sorted(directories, key=len):
-                  root.joinpath(*parts.parts).mkdir(
-                      parents=True, exist_ok=True
-                  )
+              for folder in sorted(directories, key=lambda x: x.count("/")):
+                  (root / folder).mkdir(parents=True, exist_ok=True)
 
               for item, parts in entries:
-                  if item.is_dir() or parts in directories:
+                  if item.is_dir() or str(parts) in directories:
                       continue
 
                   target = root.joinpath(*parts.parts)
@@ -90,7 +89,7 @@ jobs:
                       with target.open("wb") as dst:
                           shutil.copyfileobj(src, dst)
 
-          print("ZIP extraction completed!")
+          print("Unity ZIP extraction successful!")
           PY
 
       - name: Locate Unity Project
@@ -104,7 +103,6 @@ jobs:
 
           if [ -z "$FILE" ]; then
             echo "ERROR: ProjectVersion.txt not found"
-            echo "Check Assets, Packages and ProjectSettings."
             exit 1
           fi
 
@@ -137,9 +135,8 @@ jobs:
           androidExportType: androidPackage
           buildName: IndianVillageSimulator
           buildsPath: build
-          versioning: Semantic
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Indian-Village-Simulator-APK
