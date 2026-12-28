@@ -1,90 +1,148 @@
-name: Indian Village Simulator APK
+name: Indian Village Simulator APK Builder
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           lfs: true
 
-      - name: Extract Unity ZIP
+      - name: Find and Extract Unity ZIP
+        id: extract
+        shell: bash
         run: |
-          python3 - <<'PY'
+          set -e
+
+          ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" \
+            -not -path "./.git/*" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Unity ZIP file not found"
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP_FILE"
+
+          python3 - "$ZIP_FILE" <<'PY'
+          import sys
           import zipfile
           import pathlib
+          import shutil
+          import stat
 
-          files = list(pathlib.Path(".").glob("*.zip"))
-          if not files:
-              raise Exception("Unity ZIP not found")
-
+          source = sys.argv[1]
           root = pathlib.Path("UnityProject")
-          root.mkdir(parents=True, exist_ok=True)
 
-          with zipfile.ZipFile(files[0]) as z:
-              for item in z.infolist():
-                  name = item.filename.replace("\\", "/")
-                  is_dir = name.endswith("/")
-                  name = name.rstrip("/")
+          if root.exists():
+              shutil.rmtree(root)
+
+          root.mkdir(parents=True)
+
+          with zipfile.ZipFile(source) as archive:
+              entries = []
+              directories = set()
+
+              for item in archive.infolist():
+                  name = item.filename.replace("\\", "/").strip("/")
+
+                  if not name:
+                      continue
 
                   parts = pathlib.PurePosixPath(name)
 
                   if parts.is_absolute() or ".." in parts.parts:
                       raise Exception("Unsafe ZIP path")
 
-                  if not parts.parts:
+                  if stat.S_ISLNK(item.external_attr >> 16):
+                      raise Exception("Symbolic links not allowed")
+
+                  entries.append((item, parts))
+
+                  for i in range(1, len(parts.parts)):
+                      directories.add(parts.parts[:i])
+
+                  if item.is_dir():
+                      directories.add(parts)
+
+              for parts in sorted(directories, key=len):
+                  root.joinpath(*parts.parts).mkdir(
+                      parents=True, exist_ok=True
+                  )
+
+              for item, parts in entries:
+                  if item.is_dir() or parts in directories:
                       continue
 
                   target = root.joinpath(*parts.parts)
+                  target.parent.mkdir(parents=True, exist_ok=True)
 
-                  if is_dir:
-                      target.mkdir(parents=True, exist_ok=True)
-                  else:
-                      target.parent.mkdir(parents=True, exist_ok=True)
+                  with archive.open(item) as src:
+                      with target.open("wb") as dst:
+                          shutil.copyfileobj(src, dst)
 
-                      with z.open(item) as src:
-                          with open(target, "wb") as dst:
-                              dst.write(src.read())
-
-          print("Unity ZIP extracted successfully!")
+          print("ZIP extraction completed!")
           PY
 
-      - name: Find Unity Project
+      - name: Locate Unity Project
         id: project
+        shell: bash
         run: |
-          FILE=$(find UnityProject -type f -path "*/ProjectSettings/ProjectVersion.txt" | head -n 1)
+          set -e
+
+          FILE=$(find UnityProject -type f \
+            -path "*/ProjectSettings/ProjectVersion.txt" | head -n 1)
 
           if [ -z "$FILE" ]; then
-            echo "Unity Project not found!"
+            echo "ERROR: ProjectVersion.txt not found"
+            echo "Check Assets, Packages and ProjectSettings."
             exit 1
           fi
 
-          DIR="${FILE%/ProjectSettings/ProjectVersion.txt}"
+          PROJECT_DIR="${FILE%/ProjectSettings/ProjectVersion.txt}"
 
-          test -d "$DIR/Assets"
-          test -d "$DIR/Packages"
+          if [ ! -d "$PROJECT_DIR/Assets" ]; then
+            echo "ERROR: Assets folder missing"
+            exit 1
+          fi
 
-          echo "path=$DIR" >> "$GITHUB_OUTPUT"
+          if [ ! -d "$PROJECT_DIR/Packages" ]; then
+            echo "ERROR: Packages folder missing"
+            exit 1
+          fi
+
+          echo "Unity project found: $PROJECT_DIR"
+          cat "$FILE"
+
+          echo "path=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Build Android APK
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
           projectPath: ${{ steps.project.outputs.path }}
           targetPlatform: Android
           androidExportType: androidPackage
           buildName: IndianVillageSimulator
           buildsPath: build
+          versioning: Semantic
 
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Indian-Village-Simulator-APK
           path: build/Android/**/*.apk
           if-no-files-found: error
+          retention-days: 7
