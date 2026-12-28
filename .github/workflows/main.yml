@@ -29,6 +29,9 @@ jobs:
           with zipfile.ZipFile(files[0]) as z:
               for item in z.infolist():
                   name = item.filename.replace("\\", "/")
+                  is_dir = name.endswith("/")
+                  name = name.rstrip("/")
+
                   parts = pathlib.PurePosixPath(name)
 
                   if parts.is_absolute() or ".." in parts.parts:
@@ -39,15 +42,16 @@ jobs:
 
                   target = root.joinpath(*parts.parts)
 
-                  if item.is_dir():
+                  if is_dir:
                       target.mkdir(parents=True, exist_ok=True)
                   else:
                       target.parent.mkdir(parents=True, exist_ok=True)
+
                       with z.open(item) as src:
                           with open(target, "wb") as dst:
                               dst.write(src.read())
 
-          print("Extraction successful!")
+          print("Unity ZIP extracted successfully!")
           PY
 
       - name: Find Unity Project
